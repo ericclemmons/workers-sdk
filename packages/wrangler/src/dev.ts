@@ -236,6 +236,11 @@ export const dev = createCommand({
 			describe: "Auto reload HTML pages when change is detected in local mode",
 			type: "boolean",
 		},
+		headful: {
+			describe:
+				"Open the browser in headful mode when using the Browser Rendering API in local mode",
+			type: "boolean",
+		},
 		"legacy-env": {
 			type: "boolean",
 			describe: "Use legacy environments",
@@ -269,6 +274,11 @@ export const dev = createCommand({
 		if (args.liveReload && args.remote) {
 			throw new UserError(
 				"--live-reload is only supported in local mode. Please just use one of either --remote or --live-reload."
+			);
+		}
+		if (args.headful && args.remote) {
+			throw new UserError(
+				"--headful is only supported in local mode. Please just use one of either --remote or --headful."
 			);
 		}
 

@@ -230,6 +230,7 @@ describe.sequential("wrangler dev", () => {
 			);
 		});
 	});
+
 	describe("authorization with env var", () => {
 		it("should use config.account_id over env var", async () => {
 			writeWranglerConfig({
@@ -2789,6 +2790,29 @@ describe.sequential("wrangler dev", () => {
 
 			expect(primaryInput.env).toBe("dev");
 			expect(auxiliaryInput.env).toBe("dev");
+		});
+	});
+
+	describe("headful mode", () => {
+		it("should error if --headful is used with --remote", async () => {
+			fs.writeFileSync("index.js", `export default {};`);
+			await expect(
+				runWrangler("dev --remote --headful index.js")
+			).rejects.toThrowErrorMatchingInlineSnapshot(
+				`[Error: --headful is only supported in local mode. Please just use one of either --remote or --headful.]`
+			);
+		});
+
+		it("should pass --headful to dev config", async () => {
+			writeWranglerConfig({
+				name: "test-worker",
+				main: "index.js",
+				compatibility_date: "2024-01-01",
+			});
+			fs.writeFileSync("index.js", `export default {};`);
+
+			const options = await runWranglerUntilConfig("dev --headful");
+			expect(options.input.dev?.headful).toBe(true);
 		});
 	});
 });

@@ -93,6 +93,7 @@ export interface ConfigBundle {
 	tails: Config["tail_consumers"] | undefined;
 	streamingTails: Config["streaming_tail_consumers"] | undefined;
 	testScheduled: boolean;
+	headful?: boolean;
 	containerDOClassNames: Set<string> | undefined;
 	containerBuildId: string | undefined;
 	containerEngine: ContainerEngine | undefined;
@@ -935,6 +936,9 @@ export async function buildMiniflareOptions(
 		config,
 		remoteProxyConnectionString
 	);
+	if (bindingOptions.browserRendering && config.headful) {
+		bindingOptions.browserRendering.headful = true;
+	}
 	const sitesOptions = buildSitesOptions(config);
 	const defaultPersistRoot = getDefaultPersistRoot(config.localPersistencePath);
 	const assetOptions = buildAssetOptions(config);
