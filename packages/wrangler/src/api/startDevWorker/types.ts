@@ -171,6 +171,9 @@ export interface StartDevWorkerInput {
 
 		testScheduled?: boolean;
 
+		/** Whether to open the browser in headful mode when using the Browser Rendering API in local mode */
+		headful?: boolean;
+
 		/** Treat this as the primary worker in a multiworker setup (i.e. the first Worker in Miniflare's options) */
 		multiworkerPrimary?: boolean;
 

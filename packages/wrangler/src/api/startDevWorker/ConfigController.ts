@@ -151,6 +151,7 @@ async function resolveDevConfig(
 		},
 		liveReload: input.dev?.liveReload || false,
 		testScheduled: input.dev?.testScheduled,
+		headful: input.dev?.headful,
 		// absolute resolved path
 		persist: localPersistencePath,
 		registry: input.dev?.registry,

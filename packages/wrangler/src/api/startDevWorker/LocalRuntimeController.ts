@@ -135,6 +135,7 @@ export async function convertToConfigBundle(
 		localUpstream: event.config.dev?.origin?.hostname,
 		upstreamProtocol: event.config.dev?.origin?.secure ? "https" : "http",
 		testScheduled: !!event.config.dev.testScheduled,
+		headful: event.config.dev?.headful,
 		tails: event.config.tailConsumers,
 		streamingTails: event.config.streamingTailConsumers,
 		containerDOClassNames: new Set(
