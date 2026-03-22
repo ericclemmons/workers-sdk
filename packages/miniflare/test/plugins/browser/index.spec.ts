@@ -322,4 +322,391 @@ export default {
 			).toBe(true);
 		}
 	);
+
+	test("returns limits", async ({ expect }) => {
+		const mf = new Miniflare({
+			name: "worker",
+			compatibilityDate: "2024-11-20",
+			modules: true,
+			script: `export default { async fetch(req, env) {
+				return env.MYBROWSER.fetch("https://localhost/v1/limits");
+			} }`,
+			browserRendering: { binding: "MYBROWSER" },
+		});
+		useDispose(mf);
+
+		const res = await mf.dispatchFetch("https://localhost");
+		const body = (await res.json()) as any;
+		expect(res.status).toBe(200);
+		expect(typeof body.maxConcurrentSessions).toBe("number");
+		expect(typeof body.allowedBrowserAcquisitions).toBe("number");
+		expect(typeof body.timeUntilNextAllowedBrowserAcquisition).toBe("number");
+	});
+
+	test("returns empty history", async ({ expect }) => {
+		const mf = new Miniflare({
+			name: "worker",
+			compatibilityDate: "2024-11-20",
+			modules: true,
+			script: `export default { async fetch(req, env) {
+				return env.MYBROWSER.fetch("https://localhost/v1/history");
+			} }`,
+			browserRendering: { binding: "MYBROWSER" },
+		});
+		useDispose(mf);
+
+		const res = await mf.dispatchFetch("https://localhost");
+		const body = await res.json();
+		expect(res.status).toBe(200);
+		expect(body).toEqual([]);
+	});
+
+	const DEVTOOLS_SESSION_SCRIPT = `
+export default {
+	async fetch(request, env) {
+		const emptyList = await env.MYBROWSER.fetch("https://localhost/v1/devtools/session").then(r => r.json());
+		const { sessionId } = await env.MYBROWSER.fetch("https://localhost/v1/acquire").then(r => r.json());
+		const list = await env.MYBROWSER.fetch("https://localhost/v1/devtools/session").then(r => r.json());
+		const detail = await env.MYBROWSER.fetch(\`https://localhost/v1/devtools/session/\${sessionId}\`).then(r => r.json());
+		const missing = await env.MYBROWSER.fetch("https://localhost/v1/devtools/session/does-not-exist");
+		return Response.json({ emptyList, list, detail, missingStatus: missing.status });
+	}
+};
+`;
+
+	test(
+		"devtools session list and detail endpoints",
+		{ retry: 3 },
+		async ({ expect }) => {
+			const mf = new Miniflare({
+				name: "worker",
+				compatibilityDate: "2024-11-20",
+				modules: true,
+				script: DEVTOOLS_SESSION_SCRIPT,
+				browserRendering: { binding: "MYBROWSER" },
+			});
+			useDispose(mf);
+
+			const { emptyList, list, detail, missingStatus } = (await mf
+				.dispatchFetch("https://localhost")
+				.then((r) => r.json())) as any;
+
+			expect(emptyList).toEqual([]);
+			expect(list.length).toBe(1);
+			expect(typeof list[0].sessionId).toBe("string");
+			expect(detail.sessionId).toBe(list[0].sessionId);
+			expect(missingStatus).toBe(404);
+		}
+	);
+
+	const DEVTOOLS_JSON_SCRIPT = `
+export default {
+	async fetch(request, env) {
+		const { sessionId } = await env.MYBROWSER.fetch("https://localhost/v1/acquire").then(r => r.json());
+
+		const version = await env.MYBROWSER.fetch(
+			\`https://localhost/v1/devtools/browser/\${sessionId}/json/version\`
+		).then(r => r.json());
+
+		const list = await env.MYBROWSER.fetch(
+			\`https://localhost/v1/devtools/browser/\${sessionId}/json/list\`
+		).then(r => r.json());
+
+		const listAlias = await env.MYBROWSER.fetch(
+			\`https://localhost/v1/devtools/browser/\${sessionId}/json\`
+		).then(r => r.json());
+
+		return Response.json({ version, list, listAlias });
+	}
+};
+`;
+
+	test(
+		"devtools json/version, json/list, json endpoints",
+		{ retry: 3 },
+		async ({ expect }) => {
+			const mf = new Miniflare({
+				name: "worker",
+				compatibilityDate: "2024-11-20",
+				modules: true,
+				script: DEVTOOLS_JSON_SCRIPT,
+				browserRendering: { binding: "MYBROWSER" },
+			});
+			useDispose(mf);
+
+			const { version, list, listAlias } = (await mf
+				.dispatchFetch("https://localhost")
+				.then((r) => r.json())) as any;
+
+			expect(typeof version.Browser).toBe("string");
+			expect(typeof version["Protocol-Version"]).toBe("string");
+			expect(Array.isArray(list)).toBe(true);
+			expect(list).toEqual(listAlias);
+		}
+	);
+
+	const DEVTOOLS_DELETE_SCRIPT = `
+${waitForClosedConnection.toString()}
+
+export default {
+	async fetch(request, env) {
+		const { sessionId } = await env.MYBROWSER.fetch("https://localhost/v1/acquire").then(r => r.json());
+		const { webSocket: ws } = await env.MYBROWSER.fetch(
+			\`https://localhost/v1/devtools/browser/\${sessionId}\`,
+			{ headers: { Upgrade: "websocket" } }
+		);
+		ws.accept();
+		const deleteResp = await env.MYBROWSER.fetch(
+			\`https://localhost/v1/devtools/browser/\${sessionId}\`,
+			{ method: "DELETE" }
+		);
+		const deleteBody = await deleteResp.json();
+		await waitForClosedConnection(ws);
+		return Response.json({ deleteStatus: deleteResp.status, deleteBody });
+	}
+};
+`;
+
+	test(
+		"DELETE /v1/devtools/browser/:session_id closes browser",
+		{ retry: 3 },
+		async ({ expect }) => {
+			const mf = new Miniflare({
+				name: "worker",
+				compatibilityDate: "2024-11-20",
+				modules: true,
+				script: DEVTOOLS_DELETE_SCRIPT,
+				browserRendering: { binding: "MYBROWSER" },
+			});
+			useDispose(mf);
+
+			const { deleteStatus, deleteBody } = (await mf
+				.dispatchFetch("https://localhost")
+				.then((r) => r.json())) as any;
+
+			expect(deleteStatus).toBe(200);
+			expect(deleteBody.status).toBe("closing");
+		}
+	);
+
+	const DEVTOOLS_BROWSER_WS_SCRIPT = `
+export default {
+	async fetch(request, env) {
+		const postResp = await env.MYBROWSER.fetch("https://localhost/v1/devtools/browser", {
+			method: "POST",
+		});
+		const { sessionId } = await postResp.json();
+
+		await new Promise(resolve => setTimeout(resolve, 200));
+
+		const getResp = await env.MYBROWSER.fetch(
+			\`https://localhost/v1/devtools/browser/\${sessionId}\`,
+			{ headers: { Upgrade: "websocket" } }
+		);
+		const sessionIdFromGet = getResp.headers.get("cf-browser-session-id");
+		const ws = getResp.webSocket;
+		ws.accept();
+		const browserVersion = await new Promise((resolve) => {
+			ws.addEventListener("message", (m) => resolve(JSON.parse(m.data)));
+			ws.send(JSON.stringify({ id: 1, method: "Browser.getVersion" }));
+		});
+		ws.close();
+
+		return Response.json({
+			postStatus: postResp.status,
+			sessionId,
+			getStatus: getResp.status,
+			sessionIdFromGet,
+			browserProduct: browserVersion.result?.product,
+		});
+	}
+};
+`;
+
+	test(
+		"POST /v1/devtools/browser acquires session, GET /v1/devtools/browser/:id connects and returns cf-browser-session-id",
+		{ retry: 3 },
+		async ({ expect }) => {
+			const mf = new Miniflare({
+				name: "worker",
+				compatibilityDate: "2024-11-20",
+				modules: true,
+				script: DEVTOOLS_BROWSER_WS_SCRIPT,
+				browserRendering: { binding: "MYBROWSER" },
+			});
+			useDispose(mf);
+
+			const { postStatus, sessionId, getStatus, sessionIdFromGet, browserProduct } =
+				(await mf.dispatchFetch("https://localhost").then((r) => r.json())) as any;
+
+			expect(postStatus).toBe(200);
+			expect(typeof sessionId).toBe("string");
+			expect(getStatus).toBe(101);
+			expect(sessionIdFromGet).toBe(sessionId);
+			expect(typeof browserProduct).toBe("string");
+			expect(browserProduct).toContain("Chrome");
+		}
+	);
+
+	test(
+		"GET /v1/devtools/browser acquires and connects",
+		{ retry: 3 },
+		async ({ expect }) => {
+			const mf = new Miniflare({
+				name: "worker",
+				compatibilityDate: "2024-11-20",
+				modules: true,
+				script: `export default {
+	async fetch(request, env) {
+		const resp = await env.MYBROWSER.fetch("https://localhost/v1/devtools/browser", {
+			headers: { Upgrade: "websocket" },
+		});
+		const sessionId = resp.headers.get("cf-browser-session-id");
+		const ws = resp.webSocket;
+		ws.accept();
+		const browserVersion = await new Promise((resolve) => {
+			ws.addEventListener("message", (m) => resolve(JSON.parse(m.data)));
+			ws.send(JSON.stringify({ id: 1, method: "Browser.getVersion" }));
+		});
+		ws.close();
+		return Response.json({ status: resp.status, sessionId, browserProduct: browserVersion.result?.product });
+	}
+};`,
+				browserRendering: { binding: "MYBROWSER" },
+			});
+			useDispose(mf);
+
+			const { status, sessionId, browserProduct } = (await mf
+				.dispatchFetch("https://localhost")
+				.then((r) => r.json())) as any;
+
+			expect(status).toBe(101);
+			expect(typeof sessionId).toBe("string");
+			expect(typeof browserProduct).toBe("string");
+			expect(browserProduct).toContain("Chrome");
+		}
+	);
+
+	const DEVTOOLS_JSON_PROTOCOL_SCRIPT = `
+export default {
+	async fetch(request, env) {
+		const { sessionId } = await env.MYBROWSER.fetch("https://localhost/v1/acquire").then(r => r.json());
+		const protocol = await env.MYBROWSER.fetch(
+			\`https://localhost/v1/devtools/browser/\${sessionId}/json/protocol\`
+		).then(r => r.json());
+		return Response.json({ hasDomains: Array.isArray(protocol.domains) });
+	}
+};
+`;
+
+	test(
+		"devtools json/protocol endpoint",
+		{ retry: 3 },
+		async ({ expect }) => {
+			const mf = new Miniflare({
+				name: "worker",
+				compatibilityDate: "2024-11-20",
+				modules: true,
+				script: DEVTOOLS_JSON_PROTOCOL_SCRIPT,
+				browserRendering: { binding: "MYBROWSER" },
+			});
+			useDispose(mf);
+
+			const { hasDomains } = (await mf
+				.dispatchFetch("https://localhost")
+				.then((r) => r.json())) as any;
+
+			expect(hasDomains).toBe(true);
+		}
+	);
+
+	const DEVTOOLS_JSON_NEW_ACTIVATE_CLOSE_SCRIPT = `
+export default {
+	async fetch(request, env) {
+		const { sessionId } = await env.MYBROWSER.fetch("https://localhost/v1/acquire").then(r => r.json());
+		const newTarget = await env.MYBROWSER.fetch(
+			\`https://localhost/v1/devtools/browser/\${sessionId}/json/new?url=about:blank\`,
+			{ method: "PUT" }
+		).then(r => r.json());
+		const activateResp = await env.MYBROWSER.fetch(
+			\`https://localhost/v1/devtools/browser/\${sessionId}/json/activate/\${newTarget.id}\`
+		);
+		const closeResp = await env.MYBROWSER.fetch(
+			\`https://localhost/v1/devtools/browser/\${sessionId}/json/close/\${newTarget.id}\`
+		);
+		return Response.json({
+			targetType: newTarget.type,
+			activateStatus: activateResp.status,
+			closeStatus: closeResp.status,
+		});
+	}
+};
+`;
+
+	test(
+		"devtools json/new, json/activate, json/close endpoints",
+		{ retry: 3 },
+		async ({ expect }) => {
+			const mf = new Miniflare({
+				name: "worker",
+				compatibilityDate: "2024-11-20",
+				modules: true,
+				script: DEVTOOLS_JSON_NEW_ACTIVATE_CLOSE_SCRIPT,
+				browserRendering: { binding: "MYBROWSER" },
+			});
+			useDispose(mf);
+
+			const { targetType, activateStatus, closeStatus } = (await mf
+				.dispatchFetch("https://localhost")
+				.then((r) => r.json())) as any;
+
+			expect(targetType).toBe("page");
+			expect(activateStatus).toBe(200);
+			expect(closeStatus).toBe(200);
+		}
+	);
+
+	const DEVTOOLS_PAGE_WS_SCRIPT = `
+export default {
+	async fetch(request, env) {
+		const { sessionId } = await env.MYBROWSER.fetch("https://localhost/v1/acquire").then(r => r.json());
+		const targets = await env.MYBROWSER.fetch(
+			\`https://localhost/v1/devtools/browser/\${sessionId}/json/list\`
+		).then(r => r.json());
+		const targetId = targets[0].id;
+		const { webSocket: ws } = await env.MYBROWSER.fetch(
+			\`https://localhost/v1/devtools/browser/\${sessionId}/page/\${targetId}\`,
+			{ headers: { Upgrade: "websocket" } }
+		);
+		ws.accept();
+		const result = await new Promise((resolve) => {
+			ws.addEventListener("message", (m) => resolve(JSON.parse(m.data)));
+			ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression: "1+1" } }));
+		});
+		ws.close();
+		return Response.json({ resultValue: result.result?.result?.value });
+	}
+};
+`;
+
+	test(
+		"devtools page/:target_id WebSocket endpoint",
+		{ retry: 3 },
+		async ({ expect }) => {
+			const mf = new Miniflare({
+				name: "worker",
+				compatibilityDate: "2024-11-20",
+				modules: true,
+				script: DEVTOOLS_PAGE_WS_SCRIPT,
+				browserRendering: { binding: "MYBROWSER" },
+			});
+			useDispose(mf);
+
+			const { resultValue } = (await mf
+				.dispatchFetch("https://localhost")
+				.then((r) => r.json())) as any;
+
+			expect(resultValue).toBe(2);
+		}
+	);
 });
