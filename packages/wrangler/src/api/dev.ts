@@ -212,6 +212,7 @@ export async function unstable_dev(
 		tsconfig: undefined,
 		minify: undefined,
 		legacyEnv: undefined,
+		headful: undefined,
 		...options,
 		logLevel: options?.logLevel ?? defaultLogLevel,
 		port: options?.port ?? 0,
