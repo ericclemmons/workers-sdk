@@ -74,6 +74,8 @@ export interface PluginConfig extends EntryWorkerConfig {
 	persistState?: PersistState;
 	inspectorPort?: number | false;
 	remoteBindings?: boolean;
+	/** Open the browser in headful (visible) mode when using the Browser Rendering API in local dev */
+	headful?: boolean;
 	experimental?: Experimental;
 }
 
@@ -97,6 +99,7 @@ interface BaseResolvedConfig {
 	inspectorPort: number | false | undefined;
 	experimental: Pick<Experimental, "headersAndRedirectsDevModeSupport">;
 	remoteBindings: boolean;
+	headful: boolean | undefined;
 }
 
 interface NonPreviewResolvedConfig extends BaseResolvedConfig {
@@ -274,6 +277,7 @@ export function resolvePluginConfig(
 	const shared = {
 		persistState: pluginConfig.persistState ?? true,
 		inspectorPort: pluginConfig.inspectorPort,
+		headful: pluginConfig.headful,
 		experimental: {
 			headersAndRedirectsDevModeSupport:
 				pluginConfig.experimental?.headersAndRedirectsDevModeSupport,
