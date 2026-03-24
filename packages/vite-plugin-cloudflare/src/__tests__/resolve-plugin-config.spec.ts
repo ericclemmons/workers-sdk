@@ -922,3 +922,61 @@ describe("resolvePluginConfig - environment name validation", () => {
 		).toThrow('Duplicate Vite environment name: "entry_worker"');
 	});
 });
+
+describe("resolvePluginConfig - headful option", () => {
+	let tempDir: string;
+
+	beforeEach(() => {
+		tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "vite-plugin-test-"));
+		return () => removeDirSync(tempDir);
+	});
+
+	const viteEnv = { mode: "development", command: "serve" as const };
+
+	function createWorkerConfig(dir: string) {
+		const configPath = path.join(dir, "wrangler.jsonc");
+		fs.writeFileSync(
+			configPath,
+			JSON.stringify({
+				name: "test-worker",
+				main: "./src/index.ts",
+				compatibility_date: "2024-01-01",
+			})
+		);
+		fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+		fs.writeFileSync(path.join(dir, "src/index.ts"), "export default {}");
+		return configPath;
+	}
+
+	test("should resolve headful as undefined when not set", ({ expect }) => {
+		const configPath = createWorkerConfig(tempDir);
+		const result = resolvePluginConfig(
+			{ configPath },
+			{ root: tempDir },
+			viteEnv
+		);
+		expect(result.headful).toBeUndefined();
+	});
+
+	test("should resolve headful as true when set", ({ expect }) => {
+		const configPath = createWorkerConfig(tempDir);
+		const result = resolvePluginConfig(
+			{ configPath, headful: true },
+			{ root: tempDir },
+			viteEnv
+		);
+		expect(result.headful).toBe(true);
+	});
+
+	test("should resolve headful as false when explicitly set to false", ({
+		expect,
+	}) => {
+		const configPath = createWorkerConfig(tempDir);
+		const result = resolvePluginConfig(
+			{ configPath, headful: false },
+			{ root: tempDir },
+			viteEnv
+		);
+		expect(result.headful).toBe(false);
+	});
+});
